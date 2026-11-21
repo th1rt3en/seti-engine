@@ -275,9 +275,14 @@ interface ArchiveProgress {
   done: boolean;
   /** The number of the table, once known. */
   table?: number;
+  /** Failed writes of the end of the game in a row (kept in storage: the object is evicted between the tries, so a counter in memory would start again every time). */
+  failures?: number | undefined;
 }
 
+/** A finished game whose archive write failed is tried again after this long, twice as long after each next failure, up to ARCHIVE_RETRY_MAX_MS. Each try reads the
+ *  whole log (one row per action): a service that answered 503 for a day made every such game read its log every minute, which was nearly all of the rows read. */
 const ARCHIVE_RETRY_MS = 60_000;
+export const ARCHIVE_RETRY_MAX_MS = 6 * 60 * 60_000;
 /** A game in progress is written to the archive again after this many new actions (the whole game is one file). */
 export const ARCHIVE_EVERY = 20;
 
@@ -1195,10 +1200,16 @@ export class GameRoom {
       progress.header = true;
       progress.actions = count;
       progress.done = ended;
+      progress.failures = undefined;
       await this.d.store.put("archive", progress);
     } catch (e) {
       console.error(`archive of game ${meta.id} failed, will retry:`, e);
-      if (ended) await this.d.setAlarm(this.d.now() + ARCHIVE_RETRY_MS);
+      if (ended) {
+        progress.failures = (progress.failures ?? 0) + 1;
+        await this.d.store.put("archive", progress);
+        const wait = Math.min(ARCHIVE_RETRY_MAX_MS, ARCHIVE_RETRY_MS * 2 ** Math.min(progress.failures - 1, 20));
+        await this.d.setAlarm(this.d.now() + wait);
+      }
     }
   }
 

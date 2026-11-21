@@ -167,6 +167,29 @@ describe("the archive (D25)", () => {
     expect((t.archive.files.get(gamePath(G3)) as ReplayFile).result?.status).toBe("finished");
   });
 
+  it("waits twice as long after each failed try, up to 6 hours, and starts again after a success", async () => {
+    const t = await trio({ kind: "none" }, false);
+    await t.room.archived();
+    t.archive.failing = true;
+    await t.room.resign(alice);
+    await t.room.archived();
+    const waits: number[] = [];
+    for (let i = 0; i < 12; i++) {
+      waits.push((t.alarms.at(-1) as number) - t.clock());
+      t.advance(waits[i] as number);
+      await t.room.onAlarm();
+      await t.room.archived();
+    }
+    expect(waits.slice(0, 4)).toEqual([60_000, 120_000, 240_000, 480_000]);
+    expect(Math.max(...waits)).toBe(6 * 60 * 60_000);
+    expect(waits.at(-1)).toBe(6 * 60 * 60_000);
+    t.archive.failing = false;
+    t.advance(6 * 60 * 60_000);
+    await t.room.onAlarm();
+    await t.room.archived();
+    expect((t.archive.files.get(gamePath(G3)) as ReplayFile).result?.status).toBe("finished");
+  });
+
   it("the table number names the file when the database knows it", async () => {
     const t = makeRoom({ last: 1000 });
     (t.sink as unknown as { gameNum: () => Promise<number> }).gameNum = async () => 225;
