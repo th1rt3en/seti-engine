@@ -55,6 +55,29 @@ def test_a_failed_write_is_a_503(monkeypatch: pytest.MonkeyPatch) -> None:
     assert res.status_code == 503 and res.json()["error"] == "archive_failed"
 
 
+def test_the_request_to_the_bucket_names_the_billing_project(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The bucket has Requester Pays on: without userProject the write is refused."""
+    monkeypatch.delenv("ARCHIVE_DIR", raising=False)
+    monkeypatch.setattr(archive_store, "_access_token", lambda: "tok")
+    monkeypatch.setattr(archive_store, "_project", "my-project")
+    seen: list[str] = []
+
+    class Reply:
+        def __enter__(self) -> "Reply":
+            return self
+
+        def __exit__(self, *a: object) -> None:
+            return None
+
+    def fake_open(req: object, timeout: int = 0) -> Reply:
+        seen.append(req.full_url)  # type: ignore[attr-defined]
+        return Reply()
+
+    monkeypatch.setattr(archive_store.urllib.request, "urlopen", fake_open)
+    archive_store.write(GOOD, {"n": 1})
+    assert seen and "userProject=my-project" in seen[0]
+
+
 def test_an_error_report_is_stored_under_the_day_with_a_made_up_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ARCHIVE_DIR", str(tmp_path))
     res = client.put("/errors", json={"source": "worker", "message": "boom", "detail": {"route": "/games/x", "stack": "s" * 20000}})

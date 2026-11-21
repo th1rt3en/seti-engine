@@ -29,6 +29,7 @@ _ERROR_PATH = re.compile(r"^seti-engine/errors/\d{4}-\d{2}-\d{2}/[A-Za-z0-9_.-]{
 _SOURCE = re.compile(r"^[a-z0-9_-]{1,30}$")
 MAX_REPORT_BYTES = 40_000
 _METADATA_TOKEN = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
+_METADATA_PROJECT = "http://metadata.google.internal/computeMetadata/v1/project/project-id"
 
 
 class ArchiveError(Exception):
@@ -60,6 +61,22 @@ def _access_token() -> str:
         return str(json.load(res)["access_token"])
 
 
+_project: str | None = None
+
+
+def _user_project() -> str:
+    """The project billed for the requests: the bucket has Requester Pays on, and a request without a billing project is refused (400, "Bucket is a requester pays bucket but no user project
+    provided"). ARCHIVE_USER_PROJECT, else the project this service runs in (the metadata server). The service account needs serviceusage.services.use on it (an editor of the project has it)."""
+    global _project
+    if _project is None:
+        _project = os.environ.get("ARCHIVE_USER_PROJECT") or ""
+        if not _project:
+            req = urllib.request.Request(_METADATA_PROJECT, headers={"Metadata-Flavor": "Google"})
+            with urllib.request.urlopen(req, timeout=5) as res:  # noqa: S310
+                _project = res.read().decode("utf-8").strip()
+    return _project
+
+
 def write(path: str, body: Any) -> None:
     """Write one JSON document, overwriting an earlier one at the same path."""
     if not valid_path(path) and not valid_error_path(path):
@@ -73,8 +90,8 @@ def write(path: str, body: Any) -> None:
         return
     bucket = os.environ.get("ARCHIVE_BUCKET", DEFAULT_BUCKET)
     base = f"https://storage.googleapis.com/upload/storage/v1/b/{urllib.parse.quote(bucket, safe='')}/o"
-    url = f"{base}?uploadType=media&name={urllib.parse.quote(path, safe='')}"
     try:
+        url = f"{base}?uploadType=media&name={urllib.parse.quote(path, safe='')}&userProject={urllib.parse.quote(_user_project(), safe='')}"
         req = urllib.request.Request(
             url,
             data=data,
