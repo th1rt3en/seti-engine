@@ -10,6 +10,7 @@ import { EngineArchive } from "./core/engineArchive.js";
 import { makeSigner } from "./core/engineAuth.js";
 import { type ErrorReporter, makeErrorReporter } from "./core/errorReport.js";
 import { type Connection, GameRoom, type ServerMessage, type Store, type SubmitResult } from "./core/room.js";
+import { safeSend } from "./core/safeSend.js";
 import { Throttle } from "./core/throttle.js";
 import { messageText } from "./core/validate.js";
 import type { Env } from "./env.js";
@@ -196,7 +197,8 @@ export class GameRoomDO implements DurableObject {
 
   private connection(ws: WebSocket): Connection {
     const att = ws.deserializeAttachment() as Attachment;
-    return { id: att.id, who: att.identity?.id ?? null, send: (m: ServerMessage) => ws.send(JSON.stringify(m)) };
+    const report = (e: unknown) => this.ctx.waitUntil(this.errors.report("game-room", e, { where: "websocket send" }));
+    return { id: att.id, who: att.identity?.id ?? null, send: (m: ServerMessage) => safeSend(ws, m, report) };
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {

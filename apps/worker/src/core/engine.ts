@@ -2,6 +2,7 @@
 import type { ApplyViewsResponse, GameState, Options, StepResult, View } from "@seti/protocol";
 
 import type { Signer } from "./engineAuth.js";
+import { engineRequest, reasonOf } from "./engineRequest.js";
 
 export type Action = Record<string, unknown>;
 
@@ -50,25 +51,21 @@ export class HttpEngine implements Engine {
   }
 
   private async post<T>(path: string, body: unknown): Promise<{ status: number; json: T }> {
-    const payload = JSON.stringify(body);
-    const res = await this.fetcher(`${this.baseUrl}${path}`, {
-      method: "POST",
-      headers: { "content-type": "application/json", ...(this.sign ? await this.sign("POST", path, payload) : {}) },
-      body: payload,
-    });
-    return { status: res.status, json: (await res.json()) as T };
+    const { fetcher, baseUrl, sign } = this;
+    const { status, json } = await engineRequest({ fetcher, baseUrl, sign, method: "POST", path, payload: JSON.stringify(body) });
+    return { status, json: json as T };
   }
 
   async newGame(options: Options): Promise<StepResult> {
     const { status, json } = await this.post<StepResult>("/new", { options });
-    if (status !== 200) throw new Error(`engine /new failed with ${status}`);
+    if (status !== 200) throw new Error(`engine /new failed with ${status}${reasonOf(json)}`);
     return json;
   }
 
   async apply(state: GameState, action: Action): Promise<StepResult> {
     const { status, json } = await this.post<StepResult & { message?: string }>("/apply", { state, action });
     if (status === 422) throw new IllegalAction(json.message ?? "illegal action", json.legal);
-    if (status !== 200) throw new Error(`engine /apply failed with ${status}`);
+    if (status !== 200) throw new Error(`engine /apply failed with ${status}${reasonOf(json)}`);
     return json;
   }
 
@@ -84,7 +81,7 @@ export class HttpEngine implements Engine {
       });
       if (status === 422) throw new IllegalAction(json.message ?? "illegal action", json.legal);
       if (status === 200) return { result: json.result, views: json.views };
-      if (status !== 404) throw new Error(`engine /apply/views failed with ${status}`);
+      if (status !== 404) throw new Error(`engine /apply/views failed with ${status}${reasonOf(json)}`);
       this.noViewsEndpoint = true;
     }
     const result = await this.apply(state, action);
@@ -93,19 +90,19 @@ export class HttpEngine implements Engine {
 
   async project(state: GameState, viewer: number | null): Promise<View> {
     const { status, json } = await this.post<View>("/project", { state, viewer });
-    if (status !== 200) throw new Error(`engine /project failed with ${status}`);
+    if (status !== 200) throw new Error(`engine /project failed with ${status}${reasonOf(json)}`);
     return json;
   }
 
   async replayState(options: Options, actions: Action[], rngEncoding: "exact" | "double" = "exact"): Promise<GameState> {
     const { status, json } = await this.post<GameState>("/replay/state", { options, actions, rng_encoding: rngEncoding });
-    if (status !== 200) throw new Error(`engine /replay/state failed with ${status}`);
+    if (status !== 200) throw new Error(`engine /replay/state failed with ${status}${reasonOf(json)}`);
     return json;
   }
 
   async stats(options: Options, actions: Action[], rngEncoding: "exact" | "double" = "exact"): Promise<GameStats> {
     const { status, json } = await this.post<GameStats>("/stats", { options, actions, rng_encoding: rngEncoding });
-    if (status !== 200) throw new Error(`engine /stats failed with ${status}`);
+    if (status !== 200) throw new Error(`engine /stats failed with ${status}${reasonOf(json)}`);
     return json;
   }
 }

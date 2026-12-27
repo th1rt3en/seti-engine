@@ -2,6 +2,7 @@
 // credentials of its own service account (decision D25). The Worker therefore holds no Google key.
 import type { Archive } from "./archive.js";
 import type { Signer } from "./engineAuth.js";
+import { engineRequest, reasonOf } from "./engineRequest.js";
 
 export class EngineArchive implements Archive {
   private readonly fetcher: typeof fetch;
@@ -16,11 +17,8 @@ export class EngineArchive implements Archive {
 
   async put(path: string, body: unknown): Promise<void> {
     const payload = JSON.stringify({ path, body });
-    const res = await this.fetcher(`${this.baseUrl}/archive`, {
-      method: "PUT",
-      headers: { "content-type": "application/json", ...(this.sign ? await this.sign("PUT", "/archive", payload) : {}) },
-      body: payload,
-    });
-    if (!res.ok) throw new Error(`archive write of ${path} answered ${res.status}`);
+    const { fetcher, baseUrl, sign } = this;
+    const { status, json } = await engineRequest({ fetcher, baseUrl, sign, method: "PUT", path: "/archive", payload });
+    if (status < 200 || status > 299) throw new Error(`archive write of ${path} answered ${status}${reasonOf(json)}`);
   }
 }

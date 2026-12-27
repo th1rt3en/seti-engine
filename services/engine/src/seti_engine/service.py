@@ -49,6 +49,8 @@ async def signed_requests(request: Request, call_next):  # type: ignore[no-untyp
                     request.headers.get("authorization"), request.method, request.url.path, await request.body(), keys, _replays
                 )
             except request_auth.Unauthorized as e:
+                # One line of JSON is a log entry with a severity on Cloud Run. The reason never holds the token.
+                print(json.dumps({"severity": "WARNING", "message": f"refused {request.url.path[:100]}: {e}"}), flush=True)
                 return JSONResponse(status_code=401, content={"error": "unauthorized", "message": str(e)})
     return await call_next(request)
 

@@ -107,7 +107,7 @@ def verify(
     if not isinstance(iat, int | float) or not isinstance(exp, int | float) or not isinstance(jti, str) or jti == "":
         raise Unauthorized("missing claims")
     if exp < now or iat > now + SKEW or exp - iat > MAX_LIFETIME:
-        raise Unauthorized("expired or not yet valid")
+        raise Unauthorized(f"expired or not yet valid (issued {now - iat:.0f} s ago, for {exp - iat:.0f} s)")
     if claims.get("htm") != method.upper() or claims.get("htu") != path:
         raise Unauthorized("token is for another request")
     digest = base64.urlsafe_b64encode(hashlib.sha256(body).digest()).rstrip(b"=").decode()

@@ -89,6 +89,16 @@ def test_expired_and_far_future_tokens_are_refused(secured: TestClient) -> None:
     assert signed(secured, iat=now, exp=now + 3600).status_code == 401  # too long a life
 
 
+def test_the_reason_of_a_refusal_is_logged_without_the_token(secured: TestClient, capsys: pytest.CaptureFixture[str]) -> None:
+    now = int(time.time())
+    assert signed(secured, iat=now - 36, exp=now - 6).status_code == 401
+    lines = [json.loads(x) for x in capsys.readouterr().out.splitlines() if x.startswith("{")]
+    assert len(lines) == 1
+    assert lines[0]["severity"] == "WARNING"
+    assert lines[0]["message"].startswith("refused /new: expired or not yet valid (issued 3")
+    assert "Bearer" not in lines[0]["message"] and "eyJ" not in lines[0]["message"]
+
+
 def test_the_archive_endpoint_is_protected_too(secured: TestClient) -> None:
     res = secured.put("/archive", json={"path": "seti-engine/games/2026/10/13/a/header.json", "body": {}})
     assert res.status_code == 401

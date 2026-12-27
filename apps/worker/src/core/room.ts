@@ -1171,10 +1171,11 @@ export class GameRoom {
     const counts = meta.rated && meta.seats.every((s) => s?.registered === true && !s.bot) && players >= 2;
     await this.d.store.put("counted", counts);
     await this.d.sink.recordEnd({ meta, result, actions: log.length, rated: counts }, log);
-    await this.broadcastViews();
-    for (const c of this.d.connections()) c.send({ t: "ended", result });
+    // Before the players are told: these must not depend on whether the views can be made and sent.
     this.archiveSoon();
     if (reason === "completed") this.recordStatsSoon(meta, result, log);
+    await this.broadcastViews();
+    for (const c of this.d.connections()) c.send({ t: "ended", result });
   }
 
   /** The statistics of a game that was played to its end are made by the engine and stored in the background; a failure only leaves the game out of them. */

@@ -73,6 +73,25 @@ describe("clock speeds (D26)", () => {
 });
 
 describe("rated games have no minimum length (D24)", () => {
+  it("the end of a game is archived even when the players cannot be told", async () => {
+    const t = makeRoom({ last: 1000 });
+    await t.room.init("g", { players: 2 } as Options, { kind: "none" }, false, alice);
+    await t.room.join(bob);
+    await t.room.startGame(alice);
+    await t.room.archived();
+    t.archive.files.clear();
+    t.conns.push({
+      id: "c1",
+      who: bob.id,
+      send: () => {
+        throw new Error("closed");
+      },
+    });
+    await t.room.resign(alice).catch(() => undefined);
+    await t.room.archived();
+    expect(t.archive.files.size).toBe(1);
+  });
+
   it("a resignation before any action counts", async () => {
     const t = makeRoom({ last: 1000 });
     await t.room.init("g", { players: 2 } as Options, { kind: "none" }, true, alice);
