@@ -47,6 +47,8 @@ export class GameRoomDO implements DurableObject {
     private readonly ctx: DurableObjectState,
     env: Env,
   ) {
+    // The runtime answers the ping of a page (exactly this text) by itself: an idle table stays asleep, and a ping reads and writes nothing.
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"t":"ping"}', '{"t":"pong"}'));
     const sign = env.ENGINE_SIGNING_KEY ? makeSigner(env.ENGINE_SIGNING_KEY, "worker") : undefined;
     this.errors = makeErrorReporter(env.ENGINE_URL, sign);
     this.room = new GameRoom({
@@ -189,10 +191,7 @@ export class GameRoomDO implements DurableObject {
       conn.send({ t: "error", code: "bad_message", message: "the move is not valid" });
       return;
     }
-    if (msg.t === "ping") {
-      if (att.identity !== null) await this.room.touch(att.identity);
-      return;
-    }
+    if (msg.t === "ping") return; // the runtime answers the usual one (see the constructor); one that is written differently needs no answer
     if (msg.t === "chat") {
       // everybody who is signed in can write, a spectator too; somebody who is not signed in only reads
       if (att.identity === null) conn.send({ t: "error", code: "sign_in", message: "sign in (or play as a guest) to chat" });
@@ -234,6 +233,13 @@ export class GameRoomDO implements DurableObject {
     } catch {
       /* closed already */
     }
+    await this.gone(ws);
+  }
+
+  /** The time that a player of a lobby may be away starts when the connection closes (D27a). */
+  private async gone(ws: WebSocket): Promise<void> {
+    const { identity } = ws.deserializeAttachment() as Attachment;
+    if (identity !== null) await this.room.touch(identity);
   }
 
   async webSocketError(ws: WebSocket): Promise<void> {
@@ -242,6 +248,7 @@ export class GameRoomDO implements DurableObject {
     } catch {
       /* closed already */
     }
+    await this.gone(ws);
   }
 
   async alarm(): Promise<void> {

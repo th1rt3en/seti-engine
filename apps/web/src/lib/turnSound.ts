@@ -4,6 +4,7 @@
 // sound off; that is remembered in this browser.
 import { useEffect, useRef } from "react";
 import { useGameSettings } from "./gameSettings";
+import { type LobbySeats, joinedNames } from "./lobbyAlert";
 
 const PREFIX = "● Your turn · ";
 let context: AudioContext | null = null;
@@ -52,14 +53,11 @@ export function ting(): void {
   }
 }
 
-/**
- * Plays the ting when `myTurn` turns from false to true, and puts "Your turn" in front of the tab title while it is the player's turn.
- */
-/** A browser notification that it is the player's turn, when they allowed it and the tab is in the background. Nothing happens without the permission. */
-export function showTurnNotification(): void {
+/** A browser notification, when the player allowed it and the tab is in the background. Nothing happens without the permission. */
+function showNotification(title: string, body: string, tag: string): void {
   try {
     if (typeof Notification === "undefined" || Notification.permission !== "granted" || !document.hidden) return;
-    const n = new Notification("Your turn in SETI", { body: "It is your turn to act.", tag: "seti-turn" });
+    const n = new Notification(title, { body, tag });
     n.onclick = () => {
       window.focus();
       n.close();
@@ -69,6 +67,32 @@ export function showTurnNotification(): void {
   }
 }
 
+export function showTurnNotification(): void {
+  showNotification("Your turn in SETI", "It is your turn to act.", "seti-turn");
+}
+
+/** Tells the host of a lobby that a player has joined: the ting and the notification, with the same settings as for the turn. Only the host can start the game. */
+export function useLobbyAlert(lobby: LobbySeats | null): void {
+  const { sound, notify } = useGameSettings();
+  const settings = useRef({ sound, notify });
+  settings.current = { sound, notify };
+  const previous = useRef<LobbySeats | null>(null);
+
+  useEffect(() => {
+    const names = joinedNames(previous.current, lobby);
+    previous.current = lobby;
+    if (names.length === 0 || lobby === null) return;
+    if (settings.current.sound) ting();
+    if (settings.current.notify) {
+      const body = lobby.full ? "The table is full: you can start the game." : "Waiting for more players.";
+      showNotification(`${names.join(", ")} joined your SETI game`, body, "seti-lobby");
+    }
+  }, [lobby]);
+}
+
+/**
+ * Plays the ting when `myTurn` turns from false to true, and puts "Your turn" in front of the tab title while it is the player's turn.
+ */
 export function useTurnSound(myTurn: boolean): void {
   const { sound, notify } = useGameSettings();
   const onRef = useRef(true);

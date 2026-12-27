@@ -286,10 +286,9 @@ export const ARCHIVE_RETRY_MAX_MS = 6 * 60 * 60_000;
 /** A game in progress is written to the archive again after this many new actions (the whole game is one file). */
 export const ARCHIVE_EVERY = 20;
 
-/** A client in a lobby sends a ping every LOBBY_PING_MS; a player not heard from for LOBBY_GRACE_MS has left (decision D27). */
-export const LOBBY_PING_MS = 15_000;
-export const LOBBY_GRACE_MS = 60_000;
-const LOBBY_CHECK_MS = 20_000;
+/** A player of a lobby who has had no open connection for LOBBY_GRACE_MS has left (decision D27a). The time is long because a phone closes the connection
+ *  when it is locked. The room sleeps in between: the runtime answers the pings (gameRoom.ts), and the alarm rings when the next player can be due. */
+export const LOBBY_GRACE_MS = 30 * 60_000;
 
 export class GameRoom {
   constructor(private readonly d: Deps) {}
@@ -334,7 +333,7 @@ export class GameRoom {
     else {
       await this.markSeen(host.id);
       await this.broadcastLobby(meta);
-      await this.d.setAlarm(this.d.now() + LOBBY_CHECK_MS);
+      await this.d.setAlarm(this.d.now() + LOBBY_GRACE_MS + 1);
     }
     return { ok: true };
   }
@@ -819,7 +818,7 @@ export class GameRoom {
     });
   }
 
-  /** A ping or a new connection of a player in the lobby: they are still there. */
+  /** A player of the lobby connects, or a connection of theirs closes: they were there until now. */
   touch(who: Identity): Promise<void> {
     return this.serial(async () => {
       const meta = await this.meta();
@@ -1069,13 +1068,18 @@ export class GameRoom {
       return;
     }
     if (meta.status === "lobby") {
-      // players who have not pinged for a minute have left; a lobby that empties this way is destroyed
+      // Players not seen for LOBBY_GRACE_MS who have no open connection have left; a lobby that empties this way is destroyed. A page that the
+      // browser has put to sleep cannot ping but keeps its connection: the player stays for as long as it is open (D27a).
       const seen = (await this.d.store.get<Record<string, number>>("seen")) ?? {};
       const now = this.d.now();
       for (const id of [...meta.joined]) {
-        if (now - (seen[id] ?? 0) > LOBBY_GRACE_MS && (await this.removeFromLobby(meta, id))) return;
+        if (now - (seen[id] ?? 0) <= LOBBY_GRACE_MS) continue;
+        if (this.stillConnected(meta, id)) await this.markSeen(id);
+        else if (await this.removeFromLobby(meta, id)) return;
       }
-      await this.d.setAlarm(now + LOBBY_CHECK_MS);
+      const left = (await this.d.store.get<Record<string, number>>("seen")) ?? {};
+      const oldest = Math.min(...meta.joined.map((id) => left[id] ?? now));
+      await this.d.setAlarm(oldest + LOBBY_GRACE_MS + 1);
       return;
     }
     if (meta.status !== "playing") return;
@@ -1298,6 +1302,21 @@ export class GameRoom {
       view.catch(() => cache.views.delete(key)); // a failure is not remembered
     }
     return view;
+  }
+
+  /** Whether a silent player of a lobby has an open connection. Each one is sent the lobby again: a connection that is dead without the room knowing fails then. */
+  private stillConnected(meta: Meta, id: string): boolean {
+    let open = false;
+    for (const c of this.d.connections()) {
+      if (c.who !== id) continue;
+      try {
+        c.send(lobbyMessage(meta, id));
+        open = true;
+      } catch {
+        // it is closed already
+      }
+    }
+    return open;
   }
 
   private async broadcastLobby(meta: Meta): Promise<void> {

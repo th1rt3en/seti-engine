@@ -43,7 +43,7 @@ Only registered accounts can play rated games.
 
 - (Resolved, D24) No minimum length for rated games. In games of 3 or 4 players a negative clock lets another player kick; the others share first place.
 - (Resolved, D26) Clock speeds: fast 5 min + 1 min 30 s, normal 7 min 30 s + 2 min 30 s, slow 10 min + 3 min 30 s.
-- (Resolved, D27a) A lobby whose players all disappear is destroyed after about a minute: clients ping every 15 s and a silent player is taken to have left.
+- (Resolved, D27a) A lobby stays open while a player has its page open; a player with no open connection for 30 minutes is taken to have left, and an empty lobby is destroyed.
 - (Resolved) The pairwise Elo formula was confirmed by the owner on 2026-10-13.
 - Real-time clock defaults (the bank and the increment) and the turn-based limits are settings of the lobby; their defaults come with the website.
 - (Resolved, D16a) The engine service checks signed requests.

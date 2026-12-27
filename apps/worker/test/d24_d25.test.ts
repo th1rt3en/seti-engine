@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { type ReplayFile, gamePath, withoutUndone } from "../src/core/archive.js";
 import * as clocks from "../src/core/clock.js";
 import { EngineArchive } from "../src/core/engineArchive.js";
+import { LOBBY_GRACE_MS } from "../src/core/room.js";
 import { shuffledSeats } from "../src/core/seating.js";
 import { alice, bob, cy, makeRoom } from "./helpers.js";
 
@@ -272,30 +273,30 @@ describe("seating (D28)", () => {
 describe("abandoned lobbies (D27)", () => {
   const four = { players: 4 } as Options;
 
-  it("a lobby whose players stop pinging is emptied and destroyed", async () => {
+  it("a lobby whose players are not seen any more is emptied and destroyed", async () => {
     const t = makeRoom();
     await t.room.init("g", four, { kind: "none" }, false, alice);
     await t.room.join(bob);
     await t.room.startGame(alice); // the host starts the game once the lobby is full
-    expect(t.alarms.at(-1)).toBe(t.clock() + 20_000);
-    t.advance(30_000);
+    expect(t.alarms.at(-1)).toBe(t.clock() + LOBBY_GRACE_MS + 1); // the room sleeps until somebody can be due
+    t.advance(29 * 60_000);
     await t.room.onAlarm();
-    expect((await t.room.meta())?.status).toBe("lobby"); // not a minute yet
-    t.advance(31_000);
+    expect((await t.room.meta())?.joined).toEqual([alice.id, bob.id]); // not 30 minutes yet: a tab in the background or a locked phone keeps its seat
+    t.advance(60_000 + 1);
     await t.room.onAlarm();
     expect(await t.room.meta()).toBeUndefined();
     expect(t.sink.removed).toEqual(["g"]);
   });
 
-  it("a player who keeps pinging stays; the one who stopped is dropped and the host passes on", async () => {
+  it("a player who keeps coming back stays; the one who does not is dropped and the host passes on", async () => {
     const t = makeRoom();
     await t.room.init("g", four, { kind: "none" }, false, alice);
     await t.room.join(bob);
     await t.room.startGame(alice); // the host starts the game once the lobby is full
     await t.room.join(cy);
     await t.room.startGame(alice); // the host starts the game once the lobby is full
-    for (let i = 0; i < 5; i++) {
-      t.advance(15_000);
+    for (let i = 0; i < 31; i++) {
+      t.advance(60_000);
       await t.room.touch(bob);
       await t.room.touch(cy);
     }
@@ -303,7 +304,49 @@ describe("abandoned lobbies (D27)", () => {
     const meta = await t.room.meta();
     expect(meta?.joined).toEqual([bob.id, cy.id]);
     expect(meta?.host).toBe(bob.id);
-    expect(t.alarms.at(-1)).toBe(t.clock() + 20_000);
+    expect(t.alarms.at(-1)).toBe(t.clock() + LOBBY_GRACE_MS + 1);
+  });
+
+  it("a silent player stays while the connection is open, and has 30 more minutes when it closes", async () => {
+    const t = makeRoom();
+    await t.room.init("g", four, { kind: "none" }, false, alice);
+    await t.room.join(bob); // bob has no connection
+    t.conns.push({ id: "c1", who: alice.id, send: () => {} });
+    const before = t.alarms.length;
+    const day = t.clock() + 24 * 60 * 60_000;
+    while (t.clock() < day) {
+      t.advance((t.alarms.at(-1) as number) - t.clock()); // sleep until the alarm rings
+      await t.room.onAlarm();
+    }
+    expect(t.alarms.length - before).toBeLessThanOrEqual(48); // the room wakes twice an hour at most
+    expect((await t.room.meta())?.joined).toEqual([alice.id]);
+    t.advance(10 * 60_000);
+    t.conns.length = 0;
+    await t.room.touch(alice); // the connection closes (gameRoom.ts)
+    t.advance(29 * 60_000);
+    await t.room.onAlarm();
+    expect((await t.room.meta())?.status).toBe("lobby");
+    t.advance((t.alarms.at(-1) as number) - t.clock());
+    await t.room.onAlarm();
+    expect(await t.room.meta()).toBeUndefined();
+  });
+
+  it("a connection that cannot be written to does not keep the player", async () => {
+    const t = makeRoom();
+    await t.room.init("g", four, { kind: "none" }, false, alice);
+    await t.room.join(bob);
+    t.conns.push({
+      id: "c1",
+      who: alice.id,
+      send: () => {
+        throw new Error("closed");
+      },
+    });
+    t.advance(20 * 60_000);
+    await t.room.touch(bob);
+    t.advance(11 * 60_000);
+    await t.room.onAlarm().catch(() => undefined);
+    expect((await t.room.meta())?.joined).toEqual([bob.id]);
   });
 
   it("a game that has started no longer cares about pings", async () => {

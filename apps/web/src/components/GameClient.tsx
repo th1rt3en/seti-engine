@@ -28,7 +28,7 @@ import {
 import { type Note, ORG_SPACES, buildSpots } from "@/lib/targets";
 import { TECH_INFO, techName } from "@/lib/techs";
 import { firstRoundOrder } from "@/lib/turnOrder";
-import { useTurnSound } from "@/lib/turnSound";
+import { useLobbyAlert, useTurnSound } from "@/lib/turnSound";
 import { ALL_EVENT, HAND_TAB_EVENT, TOGGLE_EVENT } from "@/lib/useDock";
 // The live game: a WebSocket to the Worker's GameRoom. The server sends this player's view (with the legal moves); the player answers by
 // choosing one of the moves, which is sent back unchanged. A lost connection is re-opened with a fresh token.
@@ -103,6 +103,8 @@ const minutes = (ms: number | null | undefined): string => {
 function TuckLabel({ income }: { income?: string | null }) {
   return <>Tuck: {income ? <KindIcon kind={income} /> : "no"} income</>;
 }
+
+const PING = '{"t":"ping"}'; // the text that apps/worker/src/gameRoom.ts gives to the runtime
 
 export function GameClient({
   gameId,
@@ -224,17 +226,29 @@ export function GameClient({
     [send, endWait],
   );
 
-  const inLobby = useRef(true); // the game has not begun: the room needs a ping every 15 seconds
   useEffect(() => {
     let closed = false;
     let retry = 1000;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let pinger: ReturnType<typeof setInterval> | undefined;
+    function again() {
+      if (closed) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        void open();
+      }, retry);
+      retry = Math.min(retry * 2, 10_000);
+    }
     async function open() {
       let token = "";
       if (signedIn) {
-        const res = await fetch("/api/token", { cache: "no-store" });
-        if (res.ok) token = ((await res.json()) as { token: string }).token;
+        try {
+          const res = await fetch("/api/token", { cache: "no-store" });
+          if (res.ok) token = ((await res.json()) as { token: string }).token;
+        } catch {
+          again(); // no network (a phone that has just woken up): try again later
+          return;
+        }
       }
       if (closed) return;
       const ws = new WebSocket(`${wsBase}/games/${gameId}/ws${token ? `?token=${encodeURIComponent(token)}` : ""}`);
@@ -242,21 +256,16 @@ export function GameClient({
       ws.onopen = () => {
         setOnline(true);
         retry = 1000;
-        // The room takes a player of a lobby who has not pinged for a minute to have left, so a lobby is pinged every 15 seconds. A game that has begun
-        // only needs the socket kept alive: every ping wakes the room (its memory is lost between them), so it is pinged once a minute.
-        let ticks = 0;
+        // The ping keeps the connection open, which keeps the player in a lobby (D27a). The Worker's runtime answers exactly this text without waking the room.
         pinger = setInterval(() => {
-          ticks += 1;
-          if (ws.readyState === WebSocket.OPEN && (inLobby.current || ticks % 4 === 0)) ws.send(JSON.stringify({ t: "ping" }));
-        }, 15_000);
+          if (ws.readyState === WebSocket.OPEN) ws.send(PING);
+        }, 60_000);
       };
       ws.onmessage = (e) => {
         const m = JSON.parse(String(e.data)) as Server;
         if (m.t === "lobby") {
-          inLobby.current = true;
           setLobby(m);
         } else if (m.t === "view") {
-          inLobby.current = false;
           seq.current = m.seq;
           setPreviews({}); // an answer belongs to the position it was asked in
           endWait();
@@ -323,15 +332,25 @@ export function GameClient({
         if (pinger) clearInterval(pinger);
         setOnline(false);
         endWait(); // the answer to a move sent on a lost connection will not come: the view that follows the reconnection says what happened
-        if (!closed) {
-          timer = setTimeout(open, retry);
-          retry = Math.min(retry * 2, 10_000);
-        }
+        again();
       };
     }
+    // A browser slows or stops the timers of a page in the background: when the player comes back, a lost connection is opened again without waiting
+    // for the next try, and a ping finds out whether an open one still works.
+    const onShow = () => {
+      if (document.visibilityState !== "visible") return;
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+        retry = 1000;
+        void open();
+      } else if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(PING);
+    };
+    document.addEventListener("visibilitychange", onShow);
     void open();
     return () => {
       closed = true;
+      document.removeEventListener("visibilitychange", onShow);
       if (timer) clearTimeout(timer);
       if (pinger) clearInterval(pinger);
       socket.current?.close();
@@ -376,6 +395,7 @@ export function GameClient({
 
   // D34: a ting when it becomes the player's turn to act
   const myTurn = view !== null && view.view.viewer !== null && view.view.to_act === view.view.viewer && !ended;
+  useLobbyAlert(lobby); // the host hears that a player has joined
   useTurnSound(myTurn); // the sound and the size of the cards are set with the gear in the heading (GameSettings)
 
   // the keyboard shortcuts: the handler is set on every render (below, where the moves are known), the listener once; both are above the first return

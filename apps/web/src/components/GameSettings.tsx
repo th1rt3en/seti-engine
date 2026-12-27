@@ -66,7 +66,7 @@ export function GameSettings() {
         // biome-ignore lint/a11y/useSemanticElements: a panel that opens beside its button, not a modal <dialog>
         <div className="settingspanel" role="dialog" aria-label="Game settings">
           <label className="switchrow">
-            <span>Play a ting when it is my turn</span>
+            <span>Play a ting when it is my turn or a player joins my lobby</span>
             <input
               type="checkbox"
               role="switch"
@@ -102,7 +102,7 @@ export function GameSettings() {
             />
           </label>
           <label className="switchrow">
-            <span>Notify me when it is my turn and this tab is in the background</span>
+            <span>Notify me when it is my turn or a player joins my lobby, and this tab is in the background</span>
             <input
               type="checkbox"
               role="switch"
