@@ -150,7 +150,7 @@ describe("tokens for the Worker", () => {
     const key = await importSPKI(publicKey.export({ type: "spki", format: "pem" }).toString(), "ES256");
     const { payload } = await jwtVerify(token, key, { issuer: "http://site", audience: "seti-worker" });
     expect(payload).toMatchObject({ sub: "u1", name: "Ann", reg: true });
-    expect((payload.exp ?? 0) - (payload.iat ?? 0)).toBe(300);
+    expect((payload.exp ?? 0) - (payload.iat ?? 0)).toBe(60);
     const guest = await mintToken({ id: "g1", name: "G", isGuest: true }, cfg);
     expect((await jwtVerify(guest, key)).payload.reg).toBe(false);
     await expect(mintToken({ id: "u", name: "x", isGuest: true }, { ...cfg, authPrivateKey: "" })).rejects.toThrow("AUTH_PRIVATE_KEY");

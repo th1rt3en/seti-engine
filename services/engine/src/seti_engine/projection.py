@@ -225,6 +225,7 @@ def project(state: GameState, viewer: int | None, previews: bool = True, irrever
         objective_stack=len(s.objectives.stack) if s.objectives else 0,
     )
     s.rng_state = 0
+    s.options.seed = 0  # the seed rebuilds the whole deal: every deck and every hand (CLAUDE.md rule 6)
     s.deck = [HIDDEN] * len(s.deck)
     s.end_of_round_stacks = [[HIDDEN] * len(x) for x in s.end_of_round_stacks]
     for pr in s.probes:

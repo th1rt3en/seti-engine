@@ -99,6 +99,7 @@ export class D1Sink implements ResultSink {
         meta.startedAt ?? null,
       ),
       q("INSERT INTO game_nums (game_id) SELECT ? WHERE NOT EXISTS (SELECT 1 FROM game_nums WHERE game_id = ?)", meta.id, meta.id),
+      ...(meta.seedChosen ? [q("INSERT OR IGNORE INTO seeded_games (game_id) VALUES (?)", meta.id)] : []), // not on the solo leaderboard
       q("DELETE FROM lobby_invites WHERE game_id = ?", meta.id), // the game has started: no invitation is left to answer
       ...meta.seats.flatMap((s, seat) =>
         s === null

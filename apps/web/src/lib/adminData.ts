@@ -62,6 +62,8 @@ export async function deleteAccount(db: Db, userId: string): Promise<boolean> {
   await db.run("DELETE FROM sessions WHERE user_id = ?", userId);
   await db.run("DELETE FROM ratings WHERE user_id = ?", userId);
   await db.run("DELETE FROM rating_history WHERE user_id = ?", userId);
+  await db.run("DELETE FROM recovery_codes WHERE user_id = ?", userId);
+  await db.run("DELETE FROM user_settings WHERE user_id = ?", userId);
   await db.run("DELETE FROM users WHERE id = ?", userId);
   return true;
 }

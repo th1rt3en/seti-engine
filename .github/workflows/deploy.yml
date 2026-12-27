@@ -6,7 +6,9 @@
 #   CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID   a token that may edit Workers and the D1 database
 #   GCP_SA_KEY                                    the JSON key of a Google service account that may deploy to Cloud Run from source
 #                                                 (roles: Cloud Run Admin, Cloud Build Editor, Artifact Registry Writer, Storage Admin,
-#                                                 Service Account User)
+#                                                 Service Account User). Not needed once the repository variables GCP_WIF_PROVIDER
+#                                                 and GCP_SERVICE_ACCOUNT are set (docs/deploy-web.md, "Google without a key")
+# The actions are pinned to a commit: a tag can be moved to other code.
 # The environment variables and secrets of the Cloud Run service and the Worker secrets stay where they are.
 #
 # Order matters: the engine first (the Worker never calls an engine older than itself), then the migrations, then the Worker, then the website
@@ -59,30 +61,32 @@ jobs:
       run:
         working-directory: services/engine
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           python-version: "3.12"
-      - run: uv sync --extra service
+      - run: uv sync --locked --extra service
       - name: Tests (the rules, the replay, the protocol schema)
         run: uv run pytest -q
       - name: Types
         run: uv run mypy
       - name: Lint
         run: uv run ruff check
+      - name: The packages of the image are those of uv.lock
+        run: python3 ../../tools/deploy/export_requirements.py --check
 
   check-web:
     if: ${{ inputs.checks }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4 # the version comes from "packageManager" in package.json
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4; the version comes from "packageManager" in package.json
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: pnpm
-      - run: pnpm install --no-frozen-lockfile
+      - run: pnpm install --frozen-lockfile
       - name: Types
         run: pnpm typecheck
       - name: Tests (the Worker, the website)
@@ -95,12 +99,23 @@ jobs:
     if: ${{ !cancelled() && !failure() && inputs.engine }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # the login without a key
     steps:
-      - uses: actions/checkout@v4
-      - uses: google-github-actions/auth@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Log in to Google without a key
+        if: ${{ vars.GCP_WIF_PROVIDER != '' }}
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+      - name: Log in to Google with the key (until docs/deploy-web.md, "Google without a key", is done)
+        if: ${{ vars.GCP_WIF_PROVIDER == '' }}
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
         with:
           credentials_json: ${{ secrets.GCP_SA_KEY }}
-      - uses: google-github-actions/setup-gcloud@v2
+      - uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2
       - name: Deploy the engine to Cloud Run
         run: gcloud run deploy "$CLOUD_RUN_SERVICE" --project "$GCP_PROJECT" --region "$GCP_REGION" --source services/engine --quiet
 
@@ -114,13 +129,13 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: pnpm
-      - run: pnpm install --no-frozen-lockfile
+      - run: pnpm install --frozen-lockfile
       - name: Apply the database migrations
         if: ${{ inputs.migrations }}
         working-directory: apps/worker
@@ -136,13 +151,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: pnpm
-      - run: pnpm install --no-frozen-lockfile
+      - run: pnpm install --frozen-lockfile
       - name: Build for Cloudflare
         working-directory: apps/web
         # Next.js 15 is past its two-year support window (2026-10-21) and OpenNext refuses to build it without this flag; upgrading Next is a separate decision

@@ -102,3 +102,23 @@ def test_open_in_development_and_closed_on_cloud_run_without_keys(monkeypatch: p
     monkeypatch.setenv("K_SERVICE", "seti-engine")
     assert client.post("/new", json={"options": {"players": 2, "seed": 3}}).status_code == 401
     assert client.get("/health").status_code == 200
+
+
+@pytest.mark.parametrize("part", [b"[]", b"1", b"null", b'"x"', b"[" * 200_000, b"\xff", b"{"], ids=range(7))
+def test_a_token_that_is_no_object_is_refused_and_stores_nothing(secured: TestClient, monkeypatch: pytest.MonkeyPatch, part: bytes) -> None:
+    """Anybody can send such a token: it must not become an error of the service, which stores a report in the bucket."""
+    stored: list[str] = []
+    monkeypatch.setattr("seti_engine.service.save_error", lambda *a, **k: stored.append("x"))
+    client = TestClient(app, raise_server_exceptions=False)
+    good = b64(b'{"alg": "ES256"}')
+    for tok in (f"{b64(part)}.{b64(b'{}')}.AA", f"{good}.{b64(part)}.AA"):
+        assert client.post("/new", json={}, headers={"authorization": f"Bearer {tok}"}).status_code == 401
+    assert stored == []
+
+
+def test_the_engine_stores_at_most_twenty_reports_of_its_own_a_minute(monkeypatch: pytest.MonkeyPatch) -> None:
+    from seti_engine import service
+
+    monkeypatch.setattr(service, "_own_reports", [])
+    assert [service._may_report(100.0) for _ in range(25)].count(True) == service.MAX_OWN_REPORTS
+    assert service._may_report(161.0)

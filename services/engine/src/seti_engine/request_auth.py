@@ -84,11 +84,13 @@ def verify(
     if len(parts) != 3:
         raise Unauthorized("malformed token")
     try:
-        header = json.loads(_b64d(parts[0]))
-        claims: dict[str, Any] = json.loads(_b64d(parts[1]))
+        header: Any = json.loads(_b64d(parts[0]))
+        claims: Any = json.loads(_b64d(parts[1]))
         signature = _b64d(parts[2])
-    except ValueError as e:
+    except (ValueError, RecursionError) as e:  # RecursionError: JSON that is nested too deeply
         raise Unauthorized("malformed token") from e
+    if not isinstance(header, dict) or not isinstance(claims, dict):  # anybody can send this: it is checked before the signature
+        raise Unauthorized("malformed token")
     if header.get("alg") != "ES256":
         raise Unauthorized("wrong algorithm")
     key = keys.get(str(claims.get("iss")))

@@ -1,5 +1,7 @@
 // The bindings and settings of the Worker (wrangler.toml; secrets are set by the owner, never committed).
 export interface Env {
+  /** How many WebSockets an address can open a minute (wrangler.toml). Without it there is no limit (development). */
+  CONNECT_LIMIT?: { limit(o: { key: string }): Promise<{ success: boolean }> };
   GAME_ROOM: DurableObjectNamespace;
   DB: D1Database;
   /** The URL of the engine service on Cloud Run. */

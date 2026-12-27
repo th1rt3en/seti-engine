@@ -11,7 +11,7 @@ const scrypt = promisify(scryptCb) as (password: string, salt: Buffer, keylen: n
 
 export const SESSION_COOKIE = "seti_session";
 export const SESSION_DAYS = 30;
-export const TOKEN_SECONDS = 300;
+export const TOKEN_SECONDS = 60; // it is used at once: for one call of the site, or to open one connection
 
 export interface User {
   id: string;
@@ -230,6 +230,36 @@ export async function authLockedOut(db: Db, ip: string, now = Date.now()): Promi
 export async function noteAuthFailure(db: Db, ip: string, now = Date.now()): Promise<void> {
   await db.run("DELETE FROM auth_attempts WHERE at < ?", now - AUTH_WINDOW_MS);
   await db.run("INSERT INTO auth_attempts (ip, at) VALUES (?, ?)", ip, now);
+}
+
+// A login that fails counts against the address and against the account (so that many addresses cannot share the guessing of one password).
+const MAX_LOGINS_PER_IP = 10;
+const MAX_LOGINS_PER_NAME = 20;
+
+/** Counts a try before the password is looked at, so that tries sent at the same time are all counted. False when there were too many. */
+async function takeTry(db: Db, key: string, max: number, now: number): Promise<boolean> {
+  await noteAuthFailure(db, key, now);
+  const rows = await db.all<{ n: number }>("SELECT COUNT(*) AS n FROM auth_attempts WHERE ip = ? AND at > ?", key, now - AUTH_WINDOW_MS);
+  if ((rows[0]?.n ?? 0) <= max) return true;
+  await giveBack(db, key); // a try that is refused does not make the wait longer
+  return false;
+}
+
+async function giveBack(db: Db, key: string): Promise<void> {
+  await db.run("DELETE FROM auth_attempts WHERE rowid = (SELECT MAX(rowid) FROM auth_attempts WHERE ip = ?)", key);
+}
+
+/** `login` with a limit on the wrong tries, per address and per username, in a quarter of an hour. */
+export async function limitedLogin(db: Db, ip: string, name: string, password: string, now = Date.now()): Promise<User> {
+  const tooMany = new AuthFailure("Too many tries. Wait a quarter of an hour.");
+  const byIp = `login-ip:${ip}`;
+  const byName = `login-name:${digest(name.trim().toLowerCase())}`;
+  if (!(await takeTry(db, byIp, MAX_LOGINS_PER_IP, now))) throw tooMany;
+  if (!(await takeTry(db, byName, MAX_LOGINS_PER_NAME, now))) throw tooMany;
+  const user = await login(db, name, password);
+  await giveBack(db, byIp); // the right password is no failure
+  await giveBack(db, byName);
+  return user;
 }
 
 // --- sessions --------------------------------------------------------------------------------------------------------------------

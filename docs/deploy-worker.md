@@ -17,7 +17,8 @@ only when a game starts and when it ends (decision D6).
 | `POST /games/:id/join`, `POST /games/:id/leave` | take a seat, leave the lobby (token) |
 | `GET /games/:id` | public data of the game (status, seats, options with the seed once started) |
 | `GET /games/:id/log` | the action log; the seed plus the log replay the game |
-| `GET /games/:id/ws?token=...` | WebSocket; without a token the connection is a spectator |
+| `GET /games/:id/ws` | WebSocket of a spectator. With `?auth=1` the first message is `{t: "auth", token}`: an address is written to logs, a message is not. (`?token=` still works for pages that were open during the change; remove it later.) |
+| `POST /games/:id/disconnect` | close the player's connections (token); the website calls it at logout and after a new password |
 | `GET /health` | |
 
 Client messages: `{t:"action", seq, action}` (seq is the number of actions the client has seen, so a repeated message does nothing),

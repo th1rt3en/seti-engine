@@ -179,6 +179,57 @@ describe("play", () => {
     expect(await (await started()).room.preview(alice, { type: "score" })).toEqual({}); // a move that shows nothing is still previewed
   });
 
+  it("previews only a move that the view lists, whatever the order of its keys, and hides one that shows something hidden", async () => {
+    class TwoMoves extends FakeEngine {
+      asked: unknown[] = [];
+      override async project(state: GameState, viewer: number | null): Promise<View> {
+        const legal = [
+          { type: "take_card", source: "deck", at: [1, { a: 1, b: 2 }] },
+          { type: "score", n: 1 },
+        ];
+        return { ...(await super.project(state, viewer)), legal, notes: [{ irreversible: true }, null] } as unknown as View;
+      }
+      override async apply(state: GameState, action: Parameters<FakeEngine["apply"]>[1]) {
+        this.asked.push(action);
+        return super.apply(state, { type: "score" });
+      }
+    }
+    const engine = new TwoMoves();
+    const t = makeRoom({ engine });
+    await t.room.init("g1", two, none, false, alice);
+    await t.room.join(bob);
+    await t.room.startGame(alice);
+    expect(await t.room.preview(alice, { at: [1, { b: 2, a: 1 }], source: "deck", type: "take_card" })).toBeNull(); // the keys in another order
+    expect(await t.room.preview(alice, { type: "take_card", source: "deck", at: [1, { a: 1, b: 2 }], extra: 1 })).toBeNull(); // not a listed move
+    expect(engine.asked).toEqual([]); // the engine was not asked for the result
+    expect(await t.room.preview(alice, { n: 1, type: "score" })).toEqual({});
+    expect(engine.asked).toEqual([{ type: "score", n: 1 }]);
+  });
+
+  it("answers a limited number of previews at a time", async () => {
+    const t = await started();
+    const got = [];
+    for (let i = 0; i < 25; i++) got.push(await t.room.preview(alice, { type: "score" }));
+    expect(got.filter((x) => x !== null)).toHaveLength(20);
+  });
+
+  it("sends nobody the seed of a game, even if the engine leaves it in the view (CLAUDE.md rule 6)", async () => {
+    class Leaky extends FakeEngine {
+      override async project(state: GameState, viewer: number | null): Promise<View> {
+        const v = await super.project(state, viewer);
+        return { ...v, state: { ...v.state, options: { players: 2, seed: 7391046625518273 } } } as View;
+      }
+    }
+    const t = makeRoom({ engine: new Leaky() });
+    await t.room.init("g1", two, none, false, alice);
+    await t.room.join(bob);
+    await t.room.startGame(alice);
+    const sent: unknown[] = [];
+    for (const who of ["u-alice", null]) await t.room.connect({ id: "x", who, send: (m) => sent.push(m) });
+    expect(sent.filter((m) => (m as { t: string }).t === "view")).toHaveLength(2);
+    expect(JSON.stringify(sent)).not.toContain("7391046625518273");
+  });
+
   it("an administrator takes back actions of a game that is being played: the game, the log and the players follow", async () => {
     const t = await started();
     const a = new Conn("a", alice.id);

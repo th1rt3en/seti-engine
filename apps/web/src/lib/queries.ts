@@ -629,6 +629,7 @@ function soloWhere(filter: SoloFilter): { where: string[]; values: unknown[] } {
     "g.reason = 'completed'",
     "json_extract(g.options_json, '$.players') = 1",
     "COALESCE(json_extract(g.options_json, '$.sandbox'), 0) = 0",
+    "NOT EXISTS (SELECT 1 FROM seeded_games c WHERE c.game_id = g.id)", // a seed chosen by the player: the cards can be known
   ];
   const values: unknown[] = [];
   if (filter.difficulty !== null) {

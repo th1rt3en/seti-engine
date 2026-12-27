@@ -239,7 +239,7 @@ export function NewGameFields({
           </label>
           <p className="muted small">
             The same seed gives the same cards and the same starting position (to replay a game, or to play the same deal again). Friendly
-            games only: a rated game always has a random seed.
+            games only: a rated game always has a random seed. A solo game with a chosen seed is not on the solo leaderboard.
           </p>
         </details>
       </section>

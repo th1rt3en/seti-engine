@@ -79,3 +79,14 @@ def test_an_undiscovered_species_board_does_not_show_which_species_it_is() -> No
         s.species[0].board = species.new_board(first)
         shapes.append(project(s, 0).state.species[0].board)
     assert shapes[0] == shapes[1] == shapes[2]
+
+
+def test_no_view_holds_the_seed_and_the_game_keeps_it() -> None:
+    """CLAUDE.md rule 6: whoever knows the seed can deal the same game again and read every deck and every hand."""
+    seed = 7391046625518273
+    s = new_game(Options(players=2, seed=seed))
+    for phase in ("play", "finished"):
+        s.phase = phase  # type: ignore[assignment]
+        for viewer in (0, 1, None):
+            assert str(seed) not in project(s, viewer).model_dump_json()
+    assert s.options.seed == seed

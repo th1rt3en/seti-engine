@@ -1,7 +1,7 @@
 import type { Options } from "@seti/protocol";
 // The Durable Object "GameRoom": a thin adapter that gives the game room (core/room.ts) storage, WebSockets and an alarm.
 import { publicReplay } from "./core/archive.js";
-import type { Identity } from "./core/auth.js";
+import { type AuthConfig, AuthError, type Identity, verifyToken } from "./core/auth.js";
 import { HttpBotClient } from "./core/botClient.js";
 import type { ClockSettings } from "./core/clock.js";
 import { D1Sink } from "./core/d1.js";
@@ -10,6 +10,7 @@ import { EngineArchive } from "./core/engineArchive.js";
 import { makeSigner } from "./core/engineAuth.js";
 import { type ErrorReporter, makeErrorReporter } from "./core/errorReport.js";
 import { type Connection, GameRoom, type ServerMessage, type Store, type SubmitResult } from "./core/room.js";
+import { Throttle } from "./core/throttle.js";
 import { messageText } from "./core/validate.js";
 import type { Env } from "./env.js";
 
@@ -17,7 +18,12 @@ import type { Env } from "./env.js";
 interface Attachment {
   id: string;
   identity: Identity | null;
+  /** "waiting": the page has yet to send its token; "closed": the room has closed it. Neither is told anything about the game. */
+  state?: "waiting" | "closed";
 }
+
+/** The code with which the room closes the connections of a session that ended: the page connects again, with whatever session it has then. */
+const SESSION_ENDED = 4001;
 
 class DoStore implements Store {
   constructor(private readonly storage: DurableObjectStorage) {}
@@ -42,6 +48,8 @@ class DoStore implements Store {
 export class GameRoomDO implements DurableObject {
   private readonly room: GameRoom;
   private readonly errors: ErrorReporter;
+  private readonly auth: AuthConfig;
+  private readonly messages = new Throttle(60, 10); // every move, also one that is refused, is a call to the engine
 
   constructor(
     private readonly ctx: DurableObjectState,
@@ -49,6 +57,7 @@ export class GameRoomDO implements DurableObject {
   ) {
     // The runtime answers the ping of a page (exactly this text) by itself: an idle table stays asleep, and a ping reads and writes nothing.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"t":"ping"}', '{"t":"pong"}'));
+    this.auth = { publicKeyPem: env.AUTH_PUBLIC_KEY, issuer: env.AUTH_ISSUER, audience: env.AUTH_AUDIENCE };
     const sign = env.ENGINE_SIGNING_KEY ? makeSigner(env.ENGINE_SIGNING_KEY, "worker") : undefined;
     this.errors = makeErrorReporter(env.ENGINE_URL, sign);
     this.room = new GameRoom({
@@ -63,7 +72,11 @@ export class GameRoomDO implements DurableObject {
         const [hi = 0, lo = 0] = crypto.getRandomValues(new Uint32Array(2));
         return (hi % 0x1fffff) * 0x100000000 + lo; // below 2^53, so the JSON number is exact
       },
-      connections: () => this.ctx.getWebSockets().map((ws) => this.connection(ws)),
+      connections: () =>
+        this.ctx
+          .getWebSockets()
+          .filter((ws) => (ws.deserializeAttachment() as Attachment | null)?.state === undefined)
+          .map((ws) => this.connection(ws)),
       setAlarm: async (at) => {
         if (at === null) await ctx.storage.deleteAlarm();
         else await ctx.storage.setAlarm(at);
@@ -127,6 +140,7 @@ export class GameRoomDO implements DurableObject {
       const b = (await request.json()) as { seat?: number };
       return json(await this.room.cancelInvite(identity, Number(b.seat)));
     }
+    if (url.pathname === "/disconnect") return json(this.disconnect(identity.id));
     if (url.pathname === "/resign") return json(await this.room.resign(identity));
     return json({ ok: false, code: "not_found", message: "no such route" }, 404);
   }
@@ -135,12 +149,49 @@ export class GameRoomDO implements DurableObject {
     if (request.headers.get("upgrade") !== "websocket") return new Response("expected a WebSocket", { status: 426 });
     const pair = new WebSocketPair();
     const [client, server] = [pair[0], pair[1]];
-    const att: Attachment = { id: crypto.randomUUID(), identity };
+    const waiting = identity === null && new URL(request.url).searchParams.get("auth") === "1";
+    const att: Attachment = { id: crypto.randomUUID(), identity, ...(waiting ? { state: "waiting" } : {}) };
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment(att);
+    if (waiting) return new Response(null, { status: 101, webSocket: client }); // the first message says who it is (authenticate)
     if (identity !== null) await this.room.touch(identity);
     await this.room.connect(this.connection(server));
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /** The first message of a page that is signed in: its token. Only then does the connection belong to the game. */
+  private async authenticate(ws: WebSocket, att: Attachment, token: unknown): Promise<void> {
+    let identity: Identity;
+    try {
+      identity = await verifyToken(typeof token === "string" ? token : "", this.auth);
+    } catch (e) {
+      if (!(e instanceof AuthError)) throw e;
+      this.connection(ws).send({ t: "error", code: "unauthorized", message: "sign in again" });
+      this.close(ws, att);
+      return;
+    }
+    if ((ws.deserializeAttachment() as Attachment).state !== "waiting") return; // a second token came while the first was checked
+    ws.serializeAttachment({ id: att.id, identity } satisfies Attachment);
+    await this.room.touch(identity);
+    await this.room.connect(this.connection(ws));
+  }
+
+  private close(ws: WebSocket, att: Attachment): void {
+    ws.serializeAttachment({ ...att, state: "closed" } satisfies Attachment);
+    try {
+      ws.close(SESSION_ENDED, "sign in again");
+    } catch {
+      /* closed already */
+    }
+  }
+
+  /** A session of the player ended (logout, a new password): their connections close, and a device that is still signed in connects again by itself. */
+  private disconnect(id: string): SubmitResult {
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = ws.deserializeAttachment() as Attachment;
+      if (att.identity?.id === id && att.state === undefined) this.close(ws, att);
+    }
+    return { ok: true };
   }
 
   private connection(ws: WebSocket): Connection {
@@ -168,6 +219,7 @@ export class GameRoomDO implements DurableObject {
       count?: number;
       accept?: boolean;
       text?: string;
+      token?: unknown;
       action?: Record<string, unknown>;
     };
     const text = messageText(message);
@@ -181,6 +233,11 @@ export class GameRoomDO implements DurableObject {
       msg = parsed as typeof msg;
     } catch {
       conn.send({ t: "error", code: "bad_message", message: "the message is not JSON" });
+      return;
+    }
+    if (att.state === "closed") return;
+    if (att.state === "waiting") {
+      await this.authenticate(ws, att, msg.t === "auth" ? msg.token : undefined);
       return;
     }
     // the action of a move is an object with a type: the engine says whether it is legal, and nothing else is let through
@@ -203,6 +260,10 @@ export class GameRoomDO implements DurableObject {
     }
     if (att.identity === null) {
       conn.send({ t: "error", code: "spectator", message: "spectators cannot act" });
+      return;
+    }
+    if (!this.messages.take(att.identity.id, Date.now())) {
+      conn.send({ t: "error", code: "slow_down", message: "too many messages: wait a moment" });
       return;
     }
     if (msg.t === "preview") {

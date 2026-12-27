@@ -7,7 +7,7 @@ import {
   createGuest,
   endSession,
   issueRecoveryCode,
-  login,
+  limitedLogin,
   noteAuthFailure,
   recoverAccount,
   renewRecoveryCode,
@@ -15,6 +15,7 @@ import {
   upgradeGuest,
 } from "@/lib/auth";
 import { loadConfig } from "@/lib/config";
+import { dropConnections } from "@/lib/connections";
 import { getDb } from "@/lib/db";
 import { gameNum } from "@/lib/ids";
 import { findPlayers } from "@/lib/invites";
@@ -70,7 +71,7 @@ export async function signupAction(form: FormData): Promise<void> {
 export async function loginAction(form: FormData): Promise<void> {
   await challenge(form, "/login");
   try {
-    const user = await login(getDb(), field(form, "name"), field(form, "password"));
+    const user = await limitedLogin(getDb(), await clientIp(), field(form, "name"), field(form, "password"));
     await startSession(user.id);
   } catch (e) {
     if (e instanceof AuthFailure) back("/login", e.message);
@@ -115,6 +116,7 @@ export async function recoverAction(form: FormData): Promise<void> {
     const { user, code } = await recoverAccount(db, field(form, "name"), field(form, "code"), field(form, "password"));
     await startSession(user.id);
     await showRecoveryCode(code);
+    await dropConnections(db, user);
   } catch (e) {
     if (e instanceof AuthFailure) {
       await noteAuthFailure(db, ip);
@@ -142,6 +144,7 @@ export async function changePasswordAction(form: FormData): Promise<void> {
   try {
     await changePassword(db, user.id, field(form, "current"), field(form, "password"));
     await startSession(user.id); // the other sessions ended; this device keeps its own
+    await dropConnections(db, user);
   } catch (e) {
     if (e instanceof AuthFailure) {
       await noteAuthFailure(db, ip);
@@ -174,7 +177,9 @@ export async function newRecoveryCodeAction(form: FormData): Promise<void> {
 export async function logoutAction(): Promise<void> {
   const jar = await cookies();
   const token = jar.get(SESSION_COOKIE)?.value;
+  const me = await currentUser();
   if (token) await endSession(getDb(), token);
+  if (me !== null) await dropConnections(getDb(), me);
   jar.delete(SESSION_COOKIE);
   redirect("/");
 }

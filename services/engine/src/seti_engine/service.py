@@ -192,6 +192,19 @@ def _clip(value: Any, limit: int) -> Any:
     return value
 
 
+MAX_OWN_REPORTS = 20  # per minute and process (docs/deploy-engine.md)
+_own_reports: list[float] = []
+
+
+def _may_report(now: float) -> bool:
+    """Whether the engine may store another report of its own: a loop of errors must not flood the bucket."""
+    _own_reports[:] = [t for t in _own_reports if now - t < 60]
+    if len(_own_reports) >= MAX_OWN_REPORTS:
+        return False
+    _own_reports.append(now)
+    return True
+
+
 def save_error(source: str, message: str, detail: Any = None) -> str | None:
     """Write one error report to the bucket (archive_store.py). Never raises: reporting an error must not cause another one."""
     try:
@@ -224,5 +237,6 @@ def errors(report: ErrorReport) -> JSONResponse:
 @app.exception_handler(Exception)
 async def unhandled(request: Request, exc: Exception) -> JSONResponse:
     """An unexpected error of the engine itself is stored too; the caller gets a plain 500."""
-    save_error("engine", f"{type(exc).__name__}: {exc}", {"route": request.url.path, "trace": traceback.format_exc()})
+    if _may_report(time.monotonic()):
+        save_error("engine", f"{type(exc).__name__}: {exc}", {"route": request.url.path, "trace": traceback.format_exc()})
     return JSONResponse(status_code=500, content={"error": "internal", "message": "internal error"})

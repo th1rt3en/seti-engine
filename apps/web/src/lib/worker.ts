@@ -66,6 +66,10 @@ export const cancelInvite = (user: User, id: string, seat: number, cfg = loadCon
 export const answerInvite = (user: User, id: string, accept: boolean, cfg = loadConfig(), fetcher: typeof fetch = fetch) =>
   call(user, `/games/${id}/${accept ? "invite-accept" : "invite-decline"}`, "POST", undefined, cfg, fetcher);
 
+/** The connections of the player to this game close; a device that is still signed in connects again by itself. */
+export const disconnectGame = (user: User, id: string, cfg = loadConfig(), fetcher: typeof fetch = fetch) =>
+  call(user, `/games/${id}/disconnect`, "POST", undefined, cfg, fetcher);
+
 export const resignGame = (user: User, id: string, cfg = loadConfig(), fetcher: typeof fetch = fetch) =>
   call(user, `/games/${id}/resign`, "POST", undefined, cfg, fetcher);
 

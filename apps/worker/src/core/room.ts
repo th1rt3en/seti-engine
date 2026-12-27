@@ -9,6 +9,7 @@ import type { Action, Engine, GameStats } from "./engine.js";
 import { IllegalAction } from "./engine.js";
 import { type PublicEntry, publicEntry } from "./publicLog.js";
 import { shuffledSeats } from "./seating.js";
+import { Throttle } from "./throttle.js";
 
 export type Status = "lobby" | "playing" | "finished" | "cancelled";
 export type EndReason = "completed" | "resigned" | "timeout" | "kicked";
@@ -289,6 +290,23 @@ export const ARCHIVE_EVERY = 20;
 /** A player of a lobby who has had no open connection for LOBBY_GRACE_MS has left (decision D27a). The time is long because a phone closes the connection
  *  when it is locked. The room sleeps in between: the runtime answers the pings (gameRoom.ts), and the alarm rings when the next player can be due. */
 export const LOBBY_GRACE_MS = 30 * 60_000;
+
+/** A move as text, whatever the order of its keys: the engine does not look at the order, so a comparison must not either. */
+function moveText(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(moveText).join(",")}]`;
+  if (typeof v !== "object" || v === null) return JSON.stringify(v) ?? "null";
+  return `{${Object.entries(v)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([k, x]) => `${JSON.stringify(k)}:${moveText(x)}`)
+    .join(",")}}`;
+}
+
+/** The engine keeps the seed out of a view (projection.py). The room makes sure of it once more, because the seed gives every hidden card away (rule 6). */
+function withoutSeed(view: View): View {
+  const options = view.state.options as Options | undefined;
+  if (!options?.seed) return view;
+  return { ...view, state: { ...view.state, options: { ...options, seed: 0 } } };
+}
 
 export class GameRoom {
   constructor(private readonly d: Deps) {}
@@ -783,6 +801,7 @@ export class GameRoom {
   }
 
   private readonly lastChat = new Map<string, number>();
+  private readonly previews = new Throttle(20, 2); // each preview is two calls to the engine
 
   /** Somebody who is signed in (a player, or a spectator) says something to the table: everybody connected gets the line, and the last CHAT_KEEP lines are kept. */
   chat(who: Identity, raw: string): Promise<SubmitResult> {
@@ -870,12 +889,16 @@ export class GameRoom {
     if (seat < 0) return null;
     const state = await this.state();
     if (!actors(state).includes(seat)) return null;
+    if (!this.previews.take(who.id, this.d.now())) return null;
     try {
       // a move that shows something hidden (the next exploration card, a card of the deck ...) is not previewed: its result would give the hidden card away
       const view = await this.d.engine.project(state, seat);
-      const at = view.legal.findIndex((m) => JSON.stringify(m) === JSON.stringify(action));
-      if (at >= 0 && (view.notes?.[at] as { irreversible?: boolean } | null | undefined)?.irreversible) return null;
-      const res = await this.d.engine.apply(state, action);
+      // (a move that is not found among the legal ones is not previewed either: nothing would say whether it shows something hidden)
+      const wanted = moveText(action);
+      const at = view.legal.findIndex((m) => moveText(m) === wanted);
+      const move = view.legal[at];
+      if (move === undefined || (view.notes?.[at] as { irreversible?: boolean } | null | undefined)?.irreversible) return null;
+      const res = await this.d.engine.apply(state, move as Action);
       const delta = res.events.find((e) => e.type === "delta" && e.player === seat) as { changes?: Record<string, number> } | undefined;
       return delta?.changes ?? {};
     } catch {
@@ -1279,7 +1302,7 @@ export class GameRoom {
       t: "view",
       seq: (await this.d.store.get<number>("logcount")) ?? 0,
       status: meta.status,
-      view,
+      view: withoutSeed(view),
       names: meta.seats.map((s) => s?.name ?? ""),
       nums: meta.seats.map((s) => s?.num ?? null),
       remaining,

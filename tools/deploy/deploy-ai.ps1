@@ -17,7 +17,7 @@ Pop-Location
 Copy-Item "$repo\services\engine\pyproject.toml" "$stage\engine\"
 if (Test-Path "$repo\services\engine\README.md") { Copy-Item "$repo\services\engine\README.md" "$stage\engine\" }
 Copy-Item -Recurse "$repo\services\engine\src" "$stage\engine\src"
-Copy-Item "$ai\pyproject.toml" "$stage\ai\"
+Copy-Item "$ai\pyproject.toml", "$ai\requirements.txt" "$stage\ai\"
 Copy-Item -Recurse "$ai\src" "$stage\ai\src"
 Copy-Item -Recurse "$ai\serve_models" "$stage\serve_models"
 Get-ChildItem -Recurse -Directory -Filter __pycache__ $stage | Remove-Item -Recurse -Force
@@ -28,10 +28,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY engine ./engine
 COPY ai ./ai
-RUN pip install --no-cache-dir "pydantic>=2.8" "fastapi>=0.115" "uvicorn>=0.30" "cryptography>=43" "numpy>=2.0" \
- && pip install --no-cache-dir torch --extra-index-url https://download.pytorch.org/whl/cpu \
- && pip install --no-cache-dir --no-deps ./engine ./ai
+RUN pip install --no-cache-dir --require-hashes -r ai/requirements.txt \
+ && pip install --no-cache-dir --no-deps "torch==2.14.1+cpu" --index-url https://download.pytorch.org/whl/cpu \
+ && pip install --no-cache-dir --no-deps ./engine ./ai \
+ && useradd --system --no-create-home app
 COPY serve_models /models
+USER app
 ENV PORT=8080 SETI_MODELS=/models
 CMD ["sh", "-c", "uvicorn seti_ai.lobby_server:app --host 0.0.0.0 --port ${PORT}"]
 '@ | Set-Content "$stage\Dockerfile" -Encoding ascii

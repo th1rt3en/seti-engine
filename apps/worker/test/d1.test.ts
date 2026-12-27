@@ -17,6 +17,7 @@ class SqliteDb implements Db {
     this.sql.exec(readFileSync(new URL("../migrations/0006_game_stats.sql", import.meta.url), "utf8"));
     this.sql.exec(readFileSync(new URL("../migrations/0008_numeric_ids.sql", import.meta.url), "utf8"));
     this.sql.exec(readFileSync(new URL("../migrations/0010_lobby_invites.sql", import.meta.url), "utf8"));
+    this.sql.exec(readFileSync(new URL("../migrations/0011_security.sql", import.meta.url), "utf8"));
   }
   prepare(query: string): Statement {
     const run = (values: unknown[]): Statement => {
@@ -100,6 +101,14 @@ describe("D1 sink", () => {
     await sink.recordEnd(rec, []);
     expect(db.sql.prepare("SELECT rated_counted FROM games WHERE id = 'g9'").get()).toEqual({ rated_counted: 0 });
     expect(db.sql.prepare("SELECT COUNT(*) AS n FROM ratings").get()).toEqual({ n: 0 });
+  });
+
+  it("remembers the games whose host chose the seed, and no other", async () => {
+    const db = new SqliteDb();
+    const sink = new D1Sink(db);
+    await sink.recordStart({ ...record("free", [alice], [1], false).meta, status: "playing" });
+    await sink.recordStart({ ...record("chosen", [alice], [1], false).meta, status: "playing", seedChosen: true });
+    expect(db.sql.prepare("SELECT game_id FROM seeded_games").all()).toEqual([{ game_id: "chosen" }]);
   });
 
   it("writes the game, its players and its log", async () => {

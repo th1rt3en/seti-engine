@@ -1,8 +1,20 @@
 "use server";
 // The actions of the administrator's page. Every action checks the administrator's cookie again: a form that is posted without it does nothing.
-import { ADMIN_COOKIE, ADMIN_HOURS, adminToken, checkPassphrase, isAdmin, lockedOut, noteFailure } from "@/lib/admin";
+import {
+  ADMIN_COOKIE,
+  ADMIN_HOURS,
+  adminBackUrl,
+  adminToken,
+  checkPassphrase,
+  isAdmin,
+  lockedOut,
+  noteFailure,
+  revokeAdminToken,
+  validAdminToken,
+} from "@/lib/admin";
 import { allOpenGameIds, deleteAccount, resetRating, setRating } from "@/lib/adminData";
 import { AuthFailure, setPasswordByAdmin } from "@/lib/auth";
+import { dropConnections } from "@/lib/connections";
 import { getDb } from "@/lib/db";
 import { resolveGame } from "@/lib/ids";
 import { describeMove } from "@/lib/moves";
@@ -14,13 +26,7 @@ const field = (f: FormData, k: string): string => String(f.get(k) ?? "");
 
 /** Back to the page the form came from (only addresses of the administrator's page), with a message. */
 function back(form: FormData, notice: string, error = false): never {
-  const to = field(form, "back");
-  const base = to.startsWith("/admin") ? to : "/admin";
-  const url = new URL(base, "https://admin.invalid");
-  url.searchParams.delete("notice");
-  url.searchParams.delete("error");
-  url.searchParams.set(error ? "error" : "notice", notice);
-  redirect(`${url.pathname}${url.search}`);
+  redirect(adminBackUrl(field(form, "back"), notice, error));
 }
 
 async function requireAdmin(form: FormData): Promise<void> {
@@ -48,7 +54,10 @@ export async function adminLoginAction(form: FormData): Promise<void> {
 }
 
 export async function adminLogoutAction(): Promise<void> {
-  (await cookies()).delete({ name: ADMIN_COOKIE, path: "/admin" });
+  const jar = await cookies();
+  const token = jar.get(ADMIN_COOKIE)?.value;
+  if (token && validAdminToken(token, Date.now())) await revokeAdminToken(getDb(), token, Date.now());
+  jar.delete({ name: ADMIN_COOKIE, path: "/admin" });
   redirect("/admin");
 }
 
@@ -73,6 +82,7 @@ export async function setPasswordAction(form: FormData): Promise<void> {
   try {
     const done = await setPasswordByAdmin(getDb(), field(form, "user"), field(form, "password"));
     if (!done) back(form, "That account does not exist, or it is a guest.", true);
+    await dropConnections(getDb(), { id: field(form, "user"), name: field(form, "name"), isGuest: false });
   } catch (e) {
     if (e instanceof AuthFailure) back(form, e.message, true);
     throw e;

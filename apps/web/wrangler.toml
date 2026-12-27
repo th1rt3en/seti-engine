@@ -9,6 +9,12 @@ compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
 directory = ".open-next/assets"
 binding = "ASSETS"
 
+# Steps of a replay that one address can ask for in a minute: each one makes the engine replay the game.
+[[ratelimits]]
+name = "REPLAY_LIMIT"
+namespace_id = "2002"
+simple = { limit = 120, period = 60 }
+
 [[d1_databases]]
 binding = "DB"
 database_name = "seti"

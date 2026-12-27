@@ -1,8 +1,12 @@
+import { readFileSync } from "node:fs";
 import type { NextConfig } from "next";
 
-// The headers of every page. The first five are enforced. The content security policy is only reported for now (the browser's console shows what it would
-// have blocked): Next.js needs inline scripts and styles, so the policy is switched to enforcing once the owner has seen that it blocks nothing that is used.
-const workerOrigins = [process.env.NEXT_PUBLIC_WORKER_WS_URL, process.env.WORKER_WS_URL, process.env.WORKER_URL].filter(
+// The headers of every page, all enforced. Next.js needs inline scripts and styles, so the content security policy allows them.
+// The headers are fixed when the site is built, where the variables of wrangler.toml are not in the environment: the address of the game Worker is read from
+// that file too. Without it the policy would block the connection of every game.
+const deployed = [...readFileSync("wrangler.toml", "utf8").matchAll(/^WORKER(?:_WS)?_URL = "([^"]+)"/gm)].map((m) => m[1]);
+if (deployed.length !== 2) throw new Error("wrangler.toml must name WORKER_URL and WORKER_WS_URL (the content security policy needs them)");
+const workerOrigins = [process.env.NEXT_PUBLIC_WORKER_WS_URL, process.env.WORKER_WS_URL, process.env.WORKER_URL, ...deployed].filter(
   (u): u is string => !!u,
 );
 const policy = [
@@ -24,7 +28,7 @@ const securityHeaders = [
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
   { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=(), usb=()" },
   { key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" },
-  { key: "Content-Security-Policy-Report-Only", value: policy },
+  { key: "Content-Security-Policy", value: policy },
 ];
 
 const config: NextConfig = {

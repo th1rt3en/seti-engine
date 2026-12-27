@@ -251,9 +251,10 @@ export function GameClient({
         }
       }
       if (closed) return;
-      const ws = new WebSocket(`${wsBase}/games/${gameId}/ws${token ? `?token=${encodeURIComponent(token)}` : ""}`);
+      const ws = new WebSocket(`${wsBase}/games/${gameId}/ws${token ? "?auth=1" : ""}`);
       socket.current = ws;
       ws.onopen = () => {
+        if (token) ws.send(JSON.stringify({ t: "auth", token })); // the first message, not the address: addresses are written to logs
         setOnline(true);
         retry = 1000;
         // The ping keeps the connection open, which keeps the player in a lobby (D27a). The Worker's runtime answers exactly this text without waking the room.

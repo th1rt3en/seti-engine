@@ -33,9 +33,11 @@ if (!created.ok) throw new Error(`create failed: ${JSON.stringify(created)}`);
 const id = created.id;
 console.log("game", id);
 console.log("join", JSON.stringify(await api(bob, `/games/${id}/join`, "POST")));
+console.log("start", JSON.stringify(await api(alice, `/games/${id}/start`, "POST"))); // the host starts the game
 
 const sockets = [alice, bob].map((t, seat) => {
-  const ws = new WebSocket(`${WS}/games/${id}/ws?token=${t}`);
+  const ws = new WebSocket(`${WS}/games/${id}/ws?auth=1`);
+  ws.onopen = () => ws.send(JSON.stringify({ t: "auth", token: t }));
   const s = { ws, seat, view: null, last: null, errors: [] };
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);

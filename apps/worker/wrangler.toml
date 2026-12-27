@@ -17,6 +17,12 @@ enabled = true
 invocation_logs = true
 persist = true
 
+# WebSockets that one address can open in a minute: each one makes the engine work out a view.
+[[ratelimits]]
+name = "CONNECT_LIMIT"
+namespace_id = "2001"
+simple = { limit = 60, period = 60 }
+
 [[d1_databases]]
 binding = "DB"
 database_name = "seti"

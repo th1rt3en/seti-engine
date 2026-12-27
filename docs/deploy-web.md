@@ -52,3 +52,23 @@ and end-of-game cards come from the engine's view (`view.trackers`), the turn co
 Run it from the Actions tab (Run workflow); the boxes choose which parts to deploy, all by default. Repository secrets: `CLOUDFLARE_API_TOKEN` and
 `CLOUDFLARE_ACCOUNT_ID`, and `GCP_SA_KEY` (the JSON key of a service account with Cloud Run Admin, Cloud Build Editor, Artifact Registry Writer,
 Storage Admin and Service Account User on the project). The Cloud Run environment variables and the Worker secrets stay where they are.
+
+## Google without a key (Workload Identity Federation; owner)
+
+GitHub proves to Google which repository a run belongs to, so no key has to be stored. Run once, with `SA` the service account that `GCP_SA_KEY` belongs to:
+
+```
+PROJECT=freestyle-190711; SA=<name>@freestyle-190711.iam.gserviceaccount.com; REPO=th1rt3en/seti-engine
+NUM=$(gcloud projects describe $PROJECT --format='value(projectNumber)')
+gcloud services enable iamcredentials.googleapis.com sts.googleapis.com --project $PROJECT
+gcloud iam workload-identity-pools create github --project $PROJECT --location global
+gcloud iam workload-identity-pools providers create-oidc github --project $PROJECT --location global --workload-identity-pool github \
+  --issuer-uri https://token.actions.githubusercontent.com --attribute-mapping google.subject=assertion.sub,attribute.repository=assertion.repository \
+  --attribute-condition "assertion.repository=='$REPO' && assertion.ref=='refs/heads/main'"
+gcloud iam service-accounts add-iam-policy-binding $SA --project $PROJECT --role roles/iam.workloadIdentityUser \
+  --member "principalSet://iam.googleapis.com/projects/$NUM/locations/global/workloadIdentityPools/github/attribute.repository/$REPO"
+echo "projects/$NUM/locations/global/workloadIdentityPools/github/providers/github"
+```
+
+In GitHub (Settings, Secrets and variables, Actions, Variables) set `GCP_WIF_PROVIDER` to the last line printed and `GCP_SERVICE_ACCOUNT` to the service account.
+Run a deploy of the engine; when it works, delete the secret `GCP_SA_KEY` in GitHub and the key itself in Google Cloud.

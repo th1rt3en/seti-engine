@@ -1,12 +1,15 @@
 // One step of a replay: the view of that state for a viewer (a seat, or the spectator), and the view before it. Only finished games can be replayed.
 import { getDb } from "@/lib/db";
 import { resolveGame } from "@/lib/ids";
+import { allowed } from "@/lib/rateLimit";
 import { replayStep } from "@/lib/replay";
 import { gameReplay } from "@/lib/worker";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  if (!(await allowed("REPLAY_LIMIT", request.headers)))
+    return Response.json({ ok: false, message: "Too many steps in a short time. Wait a minute." }, { status: 429 });
   const { id: param } = await params;
   const url = new URL(request.url);
   const resolved = await resolveGame(getDb(), param); // a number, or a long id
@@ -21,7 +24,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   try {
     // a game with no `rngEncoding` was played before the random state became a string
     const got = await replayStep(replay.header.options, replay.actions, step, viewer, replay.header.rngEncoding ?? "double");
-    return Response.json({ ok: true, step: got.step, view: got.view, previous: got.previous });
+    return Response.json(
+      { ok: true, step: got.step, view: got.view, previous: got.previous },
+      { headers: { "cache-control": "private, max-age=300" } },
+    );
   } catch {
     return Response.json({ ok: false, message: "the engine could not replay this game" }, { status: 502 });
   }

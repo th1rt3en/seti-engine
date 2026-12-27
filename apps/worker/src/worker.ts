@@ -13,7 +13,9 @@
 //   GET  /games/:id             public data of the game
 //   GET  /games/:id/log         the action log (seed + log replay the game), once the game is over
 //   GET  /games/:id/replay      everything needed for a replay (header, actions with their events, result), once the game is over
-//   GET  /games/:id/ws?token=   WebSocket; without a token the connection is a spectator
+//   POST /games/:id/disconnect  close the player's connections to a game (token; the website asks for it when a session ends)
+//   GET  /games/:id/ws          WebSocket of a spectator; with ?auth=1 the first message is {t: "auth", token}, so that no address (and no log) holds the token
+//                               (?token= still works, for the pages that were open when this changed)
 //   GET  /health
 import type { Options } from "@seti/protocol";
 import { AuthError, type Identity, verifyToken } from "./core/auth.js";
@@ -104,9 +106,12 @@ async function handle(request: Request, env: Env): Promise<Response> {
     const action = parts[2] ?? "";
     const headers = { "x-identity": JSON.stringify(who) };
     if (action === "ws") {
+      const ip = request.headers.get("cf-connecting-ip");
+      if (env.CONNECT_LIMIT && ip !== null && !(await env.CONNECT_LIMIT.limit({ key: ip })).success)
+        return json({ ok: false, code: "too_many", message: "too many connections: wait a minute" }, 429);
       const h = new Headers(request.headers);
       h.set("x-identity", JSON.stringify(who));
-      return stub.fetch("https://room/ws", { headers: h });
+      return stub.fetch(`https://room/ws${url.searchParams.get("auth") === "1" ? "?auth=1" : ""}`, { headers: h });
     }
     if (action === "" && request.method === "GET") return forward(stub, "/meta", headers);
     if ((action === "log" || action === "replay") && request.method === "GET") return forward(stub, `/${action}`, headers);
@@ -125,6 +130,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
         action === "leave" ||
         action === "start" ||
         action === "resign" ||
+        action === "disconnect" ||
         action === "invite-accept" ||
         action === "invite-decline") &&
       request.method === "POST"
