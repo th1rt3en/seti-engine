@@ -65,8 +65,9 @@ _project: str | None = None
 
 
 def _user_project() -> str:
-    """The project billed for the requests: the bucket has Requester Pays on, and a request without a billing project is refused (400, "Bucket is a requester pays bucket but no user project
-    provided"). ARCHIVE_USER_PROJECT, else the project this service runs in (the metadata server). The service account needs serviceusage.services.use on it (an editor of the project has it)."""
+    """The project billed for the requests: the bucket has Requester Pays on, and a request without a billing project is refused
+    (400, "Bucket is a requester pays bucket but no user project provided"). ARCHIVE_USER_PROJECT, else the project this service runs in
+    (the metadata server). The service account needs serviceusage.services.use on it (an editor of the project has it)."""
     global _project
     if _project is None:
         _project = os.environ.get("ARCHIVE_USER_PROJECT") or ""
